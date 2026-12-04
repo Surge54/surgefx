@@ -1,5 +1,5 @@
 addon.name      = 'surgefx';
-addon.author    = 'YourName';
+addon.author    = 'Surge54';
 addon.version   = '1.0';
 addon.desc      = 'Purely cosmetic addon that customizes the local Spirit Surge animation.';
 
