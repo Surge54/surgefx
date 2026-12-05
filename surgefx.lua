@@ -10,6 +10,8 @@ local SPIRIT_SURGE_PARAM_ID = 29; -- Action Param ID for Spirit Surge
 local TARGET_ANIMATION_ID   = 97; -- Local animation ID to display (97 = classic blue light effect)
 local tracked_wyvern_id = nil;
 local surge_expire_time = 0;
+local surge_fired = false;
+local surge_start_time = 0;
 --[[
     Reads an arbitrary bit-packed integer from a raw packet string.
 --]]
@@ -29,8 +31,8 @@ end
 --[[
     Writes an arbitrary bit-packed integer into a raw packet string and returns the modified copy.
 --]]
-local function write_bits(data, bit_offset, bit_len, new_val)
-    local bytes = { string.byte(data, 1, #data) };
+local function write_bits(data, bit_offset, bit_len, new_val, len)
+    local bytes = { string.byte(data, 1, len) };
     for i = 0, bit_len - 1 do
         local byte_idx = math.floor((bit_offset + i) / 8) + 1;
         local bit_idx  = (bit_offset + i) % 8;
@@ -70,54 +72,48 @@ end);
     Modifies the local animation ID only when the local player activates Spirit Surge.
 --]]
 ashita.events.register('packet_in', 'surgefx_packet_in', function(e)
-    if (e.id == 0x00E and tracked_wyvern_id ~= nil) then
+local party = AshitaCore:GetMemoryManager():GetParty();
+local ent   = AshitaCore:GetMemoryManager():GetEntity();
+if (party == nil or ent == nil) then
+return;
+end
+local p_ent = GetPlayerEntity();
+if (p_ent ~= nil and p_ent.PetTargetIndex ~= nil and p_ent.PetTargetIndex > 0 and os.clock() > surge_expire_time) then
+    local cur_pet = ent:GetServerId(p_ent.PetTargetIndex);
+    if (cur_pet ~= nil and cur_pet > 0) then
+        tracked_wyvern_id = cur_pet;
+    end
+end
+if (e.id == 0x00E and tracked_wyvern_id ~= nil) then
 if (os.clock() <= surge_expire_time) then
 local npc_id = struct.unpack('I4', e.data, 5);
-if (npc_id == tracked_wyvern_id) then
-local bytes = { string.byte(e.data, 1, #e.data) };
-bytes[11] = 0x20;
-local modified = string.char(unpack(bytes));
-e.data_modified = modified;
-pcall(function() e.data = modified; end);
-tracked_wyvern_id = nil;
+if (npc_id == tracked_wyvern_id and surge_fired) then
+    local bytes = { string.byte(e.data, 1, e.size) };
+    bytes[11] = 0x20;
+    local modified = string.char(unpack(bytes));
+    e.data_modified = modified;
 end
+
 else
 tracked_wyvern_id = nil;
+surge_fired = false;
 end
 return;
 end
 if (e.id ~= 0x028) then
 return;
 end
-
-    local party = AshitaCore:GetMemoryManager():GetParty();
-    if (party == nil) then
-        return;
-    end
-
-    -- Verify the action was performed by the local player
-    local my_server_id = party:GetMemberServerId(0);
-    local actor_id     = struct.unpack('I4', e.data, 6);
-    if (actor_id ~= my_server_id) then
-        return;
-    end
-
-    -- Read action category (bits 82..85) and ability parameter ID (bits 86..101)
-    local category = read_bits(e.data, 82, 4);
-    local param    = read_bits(e.data, 86, 16);
-
-    -- Rewrite the 12-bit visual animation ID (bits 191..202) exclusively for Spirit Surge
-   if (category ~= 1 and param == SPIRIT_SURGE_PARAM_ID) then
-local modified = write_bits(e.data, 191, 12, TARGET_ANIMATION_ID);
-e.data_modified = modified;
-pcall(function() e.data = modified; end);
-local player_ent = GetPlayerEntity();
-if (player_ent ~= nil and player_ent.PetTargetIndex ~= nil and player_ent.PetTargetIndex > 0) then
-local pet_id = AshitaCore:GetMemoryManager():GetEntity():GetServerId(player_ent.PetTargetIndex);
-if (pet_id ~= nil and pet_id > 0) then
-tracked_wyvern_id = pet_id;
+local my_server_id = party:GetMemberServerId(0);
+local actor_id     = struct.unpack('I4', e.data, 6);
+if (actor_id ~= my_server_id) then
+return;
+end
+local category = read_bits(e.data, 82, 4);
+local param    = read_bits(e.data, 86, 16);
+if (category ~= 1 and param == SPIRIT_SURGE_PARAM_ID) then
 surge_expire_time = os.clock() + 3.0;
-end
-end
+surge_fired = true;
+local modified = write_bits(e.data, 191, 12, TARGET_ANIMATION_ID, e.size);
+e.data_modified = modified;
 end
 end);
